@@ -429,7 +429,10 @@
         tr.passes.push({ k, t: (k + off) * dt, d: dmin, asc: tr.lat[k + 1] > tr.lat[k - 1], rev: tr.rev[k] + off * (tr.rev[k + 1] - tr.rev[k]) });
       }
     }
-    tr.ret = tr.passes.find(p => p.d <= cfg.tol) || null;
+    // criterio de retorno: distancia ≤ tolerancia y, si se pide, tipo de pasada (ascendente / descendente)
+    const okType = p => !cfg.retType || cfg.retType === 'any' || (cfg.retType === 'asc') === p.asc;
+    tr.passes.forEach(p => { p.elig = okType(p); });
+    tr.ret = tr.passes.find(p => p.d <= cfg.tol && p.elig) || null;
     tr.best = tr.passes.reduce((b, p) => (!b || p.d < b.d) ? p : b, null);
   }
 

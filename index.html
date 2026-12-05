@@ -158,9 +158,10 @@ summary{cursor:pointer;font-family:"Barlow Condensed","Arial Narrow",sans-serif;
       <label>Tolerancia de pasada [km]<input id="tol" type="number" step="any" min="1" value="100"></label>
       <label>Horizonte [días]<input id="days" type="number" step="any" min="0.2" max="15" value="4"></label>
       <label>Paso de salida / RK4 [s]<input id="dt" type="number" step="any" min="2" max="60" value="10"></label>
+      <label>Tipo de pasada de retorno<select id="retType"><option value="any">Cualquiera</option><option value="asc">Solo ascendentes</option><option value="desc">Solo descendentes</option></select></label>
     </div>
     <div class="chk" style="margin-top:8px"><label><input type="checkbox" id="stopRet" checked>Detener cada nave en su retorno</label></div>
-    <p class="hint">La nave “vuelve” cuando su traza pasa a menos de la tolerancia del sitio (capacidad de corrección lateral en la reentrada, fuera del alcance del modelo).</p>
+    <p class="hint">La nave “vuelve” en la primera pasada del tipo elegido que queda a menos de la tolerancia del sitio (capacidad de corrección lateral en la reentrada, fuera del alcance del modelo). Las pasadas del otro tipo se siguen mostrando, atenuadas, pero no cuentan como retorno.</p>
   </fieldset>
   <fieldset><legend>Fuerzas del modelo Cowell</legend>
     <div class="chk" id="forces">
@@ -371,14 +372,14 @@ function geoHint() {
 }
 geoHint();
 const SCEN = {
-  base: { preset: 0, date: '2026-12-02', time: '12:00:00', hp: 300, ha: 300, inc: 30, pass: 'asc', tol: 100, days: 4 },
-  f15: { preset: 0, date: '2026-11-13', time: '22:47:00', hp: 276, ha: 278, inc: 30.5, pass: 'desc', tol: 100, days: 3.5 },
-  ksc: { preset: 1, date: '2026-12-02', time: '12:00:00', hp: 400, ha: 400, inc: 51.6, pass: 'asc', tol: 100, days: 4 },
-  sso: { preset: 2, date: '2026-12-02', time: '12:00:00', hp: 500, ha: 500, inc: 97.4, pass: 'asc', tol: 100, days: 7 } };
+  base: { preset: 0, date: '2026-12-02', time: '12:00:00', hp: 300, ha: 300, inc: 30, pass: 'asc', tol: 100, retType: 'any', days: 4 },
+  f15: { preset: 0, date: '2026-11-13', time: '22:47:00', hp: 276, ha: 278, inc: 30.5, pass: 'desc', tol: 400, retType: 'desc', days: 3.5 },
+  ksc: { preset: 1, date: '2026-12-02', time: '12:00:00', hp: 400, ha: 400, inc: 51.6, pass: 'asc', tol: 100, retType: 'any', days: 4 },
+  sso: { preset: 2, date: '2026-12-02', time: '12:00:00', hp: 500, ha: 500, inc: 97.4, pass: 'asc', tol: 100, retType: 'any', days: 7 } };
 $('scen').addEventListener('change', () => {
   const c = SCEN[$('scen').value]; $('preset').value = c.preset; $('lat').value = SITES[c.preset][1]; $('lon').value = SITES[c.preset][2];
   if (c.date) $('date').value = c.date; else $('date').value = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
-  for (const k of ['time', 'hp', 'ha', 'inc', 'pass', 'tol', 'days']) $(k).value = c[k];
+  for (const k of ['time', 'hp', 'ha', 'inc', 'pass', 'tol', 'retType', 'days']) $(k).value = c[k];
   $('argp').value = 0; geoHint(); eopEdited = false; fillEOP(); $('f').requestSubmit();
 });
 function readCfg() {
@@ -387,7 +388,7 @@ function readCfg() {
   const dt = Math.min(60, Math.max(2, +$('dt').value || 10));
   return { lat: +$('lat').value, lon: +$('lon').value, Y, Mo, D, h, mi, s: s || 0, inc: +$('inc').value, hp: +$('hp').value, ha: +$('ha').value,
     argp: +$('argp').value || 0, pass: $('pass').value, m: +$('m').value, A: +$('A').value, Cd: +$('Cd').value, Cr: +$('Cr').value, Asrp: +$('A').value,
-    tol: +$('tol').value, days: Math.min(15, Math.max(0.2, +$('days').value)), dt, hstep: dt, forces,
+    tol: +$('tol').value, retType: $('retType').value, days: Math.min(15, Math.max(0.2, +$('days').value)), dt, hstep: dt, forces,
     eor: $('eorMode').value, eop: { dut1: +$('dut1').value || 0, xp: +$('xp').value || 0, yp: +$('yp').value || 0, dX: +$('dX').value || 0, dY: +$('dY').value || 0 }, guia: $('guia3b').checked };
 }
 
@@ -691,6 +692,7 @@ function drawMap() {
 /* ---------- resultados ---------- */
 function renderResults() {
   const st = sim.st, tol = sim.cfg.tol, k0 = sim.tracks[0].ret;
+  const crit = `tolerancia de ${tol} km` + ({ asc: ' (solo pasadas ascendentes)', desc: ' (solo pasadas descendentes)' }[sim.cfg.retType] || '');
   $('cards').innerHTML = sim.tracks.map((tr, j) => {
     const r = tr.ret, b = tr.best;
     const delta = r && k0 && j > 0 ? (r.t - k0.t) / 3600 : null;
@@ -711,11 +713,11 @@ function renderResults() {
   let f;
   if (rr.every(Boolean)) {
     const dKS = (rr[1].t - rr[0].t) / 3600, dSC = Math.abs(rr[2].t - rr[1].t) / 60;
-    f = `Con tolerancia de ${tol} km, Kepler predice el retorno a ${fmtDur(rr[0].t)} (${rr[0].rev.toFixed(2)} vueltas); SGP4 a ${fmtDur(rr[1].t)} y Cowell a ${fmtDur(rr[2].t)}. ` +
+    f = `Con ${crit}, Kepler predice el retorno a ${fmtDur(rr[0].t)} (${rr[0].rev.toFixed(2)} vueltas); SGP4 a ${fmtDur(rr[1].t)} y Cowell a ${fmtDur(rr[2].t)}. ` +
       (Math.abs(dKS) < 0.05 ? 'Los tres modelos coinciden en la pasada de retorno.' :
         `Ignorar las perturbaciones desplaza la respuesta ${Math.abs(dKS).toFixed(1)} h${dSC < 5 ? ', mientras que SGP4 y Cowell difieren en menos de 5 min.' : '.'}`);
   } else {
-    f = `Con tolerancia de ${tol} km y horizonte de ${sim.cfg.days} días: ` + sim.tracks.map((tr, j) => `${NAMES[j]} ${tr.ret ? 'retorna a ' + fmtDur(tr.ret.t) : 'no retorna'}`).join('; ') + '. Probá aumentar la tolerancia o el horizonte.';
+    f = `Con ${crit} y horizonte de ${sim.cfg.days} días: ` + sim.tracks.map((tr, j) => `${NAMES[j]} ${tr.ret ? 'retorna a ' + fmtDur(tr.ret.t) : 'no retorna'}`).join('; ') + '. Probá aumentar la tolerancia o el horizonte.';
   }
   $('finding').textContent = f;
   // geometría
@@ -790,7 +792,7 @@ function drawChart() {
     if (p.d > yMax) return; const x = X(p.t / 3600), y = Y(p.d);
     chartPts.push({ x, y, j, p });
     if (p === tr.ret) s += `<circle cx="${x}" cy="${y}" r="10" fill="none" stroke="${COLS[j]}" stroke-width="2"/>`;
-    s += `<g stroke="#0d1424" stroke-width="2" paint-order="stroke">${shape(j, x, y, 4.5, COLS[j])}</g>`;
+    s += `<g stroke="#0d1424" stroke-width="2" paint-order="stroke"${p.elig === false ? ' opacity=".3"' : ''}>${shape(j, x, y, 4.5, COLS[j])}</g>`;
   }));
   s += `<line id="cur" x1="0" x2="0" y1="${mt}" y2="${H - mb}" stroke="#7cc4ff" stroke-width="1" opacity=".7"/>`;
   svg.innerHTML = s; drawCursor();
@@ -801,7 +803,7 @@ svg.addEventListener('mousemove', e => {
   const b = svg.getBoundingClientRect(), mx = e.clientX - b.left, my = e.clientY - b.top;
   let best = null, bd = 400; for (const q of chartPts) { const d = (q.x - mx) ** 2 + (q.y - my) ** 2; if (d < bd) { bd = d; best = q; } }
   if (!best) { tip.style.display = 'none'; return; }
-  tip.innerHTML = `<b>${esc(NAMES[best.j])}</b><br>T+ ${fmtDur(best.p.t)} · ${best.p.rev.toFixed(2)} vueltas<br>${best.p.d.toFixed(1)} km · pasada ${best.p.asc ? 'ascendente' : 'descendente'}`;
+  tip.innerHTML = `<b>${esc(NAMES[best.j])}</b><br>T+ ${fmtDur(best.p.t)} · ${best.p.rev.toFixed(2)} vueltas<br>${best.p.d.toFixed(1)} km · pasada ${best.p.asc ? 'ascendente' : 'descendente'}${best.p.elig === false ? '<br><i>no cuenta: tipo de pasada excluido</i>' : ''}`;
   tip.style.display = 'block'; tip.style.left = Math.min(best.x + 12, b.width - tip.offsetWidth - 4) + 'px'; tip.style.top = Math.max(4, best.y - 60) + 'px';
 });
 svg.addEventListener('mouseleave', () => tip.style.display = 'none');
