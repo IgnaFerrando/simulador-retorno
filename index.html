@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Simulador de retorno al sitio</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: consola de dinámica de vuelo, técnica y sobria.
+   IDEA: la pantalla del Flight Dynamics Officer — globo en el centro, tres propagadores en paralelo.
+   PICTURE: la Tierra 3D girando con las tres naves y sus estelas, ocupando el primer plano.
+   COLOUR and TYPE: espacio azul-noche, Kepler azul, SGP4 naranja, Cowell aqua; Barlow / Barlow Condensed.
+   LAYOUT: panel de parámetros a la izquierda, globo + resultados a la derecha; apilado en móvil. */
+:root{color-scheme:dark;--bg:#070b14;--panel:#0d1424;--line:#1d2a44;--ink:#e8eef9;--mute:#93a3bf;--accent:#7cc4ff;
+--k:#338ced;--s:#e76624;--c:#00a888;--ok:#3ccf7a;--warn:#f0b43c}
+:root[data-theme=light],:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 Barlow,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.cond{font-family:"Barlow Condensed",Barlow,sans-serif;font-weight:600;letter-spacing:.01em}
+h1{font-size:clamp(26px,3.2vw,38px);line-height:1.05;margin:0;text-wrap:balance}
+h2{font-size:22px;margin:0 0 10px}
+h3{font-size:15px;margin:0;color:var(--mute);font-weight:600}
+.top{padding:18px max(3vw,14px) 12px;display:flex;gap:18px;align-items:end;justify-content:space-between;flex-wrap:wrap;border-bottom:1px solid var(--line)}
+.top p{margin:4px 0 0;color:var(--mute);max-width:70ch}
+.wrap{display:grid;grid-template-columns:330px minmax(0,1fr);gap:0;min-height:calc(100vh - 90px)}
+@media(max-width:960px){.wrap{grid-template-columns:minmax(0,1fr)}.panel{order:2}}
+.panel{background:var(--panel);border-right:1px solid var(--line);padding:14px 16px 24px;overflow:auto}
+fieldset{border:0;border-top:1px solid var(--line);margin:0;padding:12px 0 6px}
+legend{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:600;font-size:15px;color:var(--accent);padding:0 6px 0 0}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px 10px}
+.row3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px}
+label{display:flex;flex-direction:column;font-size:13px;color:var(--mute);gap:3px}
+input,select,button{font:inherit;font-size:16px;color:var(--ink);background:#0a1020;border:1px solid #2a3a5c;border-radius:6px;padding:7px 9px;min-height:40px}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.chk{display:flex;flex-wrap:wrap;gap:6px 12px}
+.chk label{flex-direction:row;align-items:center;gap:6px;color:var(--ink);font-size:14px}
+.chk input{min-height:auto;width:18px;height:18px;accent-color:var(--c)}
+.seg{display:inline-flex;border:1px solid #2a3a5c;border-radius:8px;overflow:hidden}
+.seg button{border:0;border-radius:0;background:transparent;padding:6px 12px;min-height:38px;cursor:pointer;color:var(--mute)}
+.seg button[aria-pressed=true]{background:#1b2a48;color:var(--ink)}
+.run{width:100%;margin-top:12px;background:var(--accent);color:#04101f;font-weight:600;border:0;min-height:46px;cursor:pointer;font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-size:19px}
+.run:disabled{opacity:.6;cursor:progress}
+.err{color:#ff9b8a;font-size:14px;margin-top:8px;min-height:1em}
+.hint{font-size:12.5px;color:var(--mute);margin:6px 0 0}
+.stage{display:flex;flex-direction:column;min-width:0}
+.view{position:relative;height:min(68vh,720px);min-height:380px;background:#02050b;overflow:hidden}
+.view canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.hud{position:absolute;pointer-events:none;inset:0;padding:12px;display:flex;flex-direction:column;justify-content:space-between}
+.hud>*{pointer-events:auto}
+.hudtop{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:start}
+.clock{background:rgba(7,11,20,.72);border:1px solid var(--line);border-radius:8px;padding:6px 12px}
+.clock b{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-size:26px;font-variant-numeric:tabular-nums;display:block;line-height:1.1}
+.clock span{font-size:13px;color:var(--mute);font-variant-numeric:tabular-nums}
+.ctrls{display:flex;flex-direction:column;gap:6px;align-items:end}
+.ctrls .seg{background:rgba(7,11,20,.72)}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:6px;vertical-align:baseline}
+.play{display:flex;gap:8px;align-items:center;background:rgba(7,11,20,.78);border:1px solid var(--line);border-radius:10px;padding:8px 10px;flex-wrap:wrap}
+.play button{min-width:44px;cursor:pointer}
+.play input[type=range]{flex:1 1 200px;min-height:auto;padding:0;accent-color:var(--accent)}
+.play select{min-height:38px;padding:4px 6px}
+.loading{position:absolute;inset:0;display:grid;place-items:center;color:var(--mute);font-size:16px}
+.toast{position:absolute;left:50%;bottom:92px;max-width:90%;text-align:center;transform:translateX(-50%);background:rgba(7,11,20,.9);border:1px solid var(--accent);border-radius:8px;padding:8px 14px;font-size:15px;opacity:0;transition:opacity .3s;pointer-events:none}
+.toast.on{opacity:1}
+.band{padding:18px max(2.5vw,14px)}
+.finding{font-size:17px;max-width:80ch;margin:0 0 14px}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+@media(max-width:760px){.cards{grid-template-columns:minmax(0,1fr)}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:12px 14px;border-top:3px solid var(--col)}
+.card.off{opacity:.42}
+.card.landed{box-shadow:0 0 0 1px var(--col) inset}
+.card .big{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-size:clamp(28px,3vw,40px);line-height:1.05;font-variant-numeric:tabular-nums;margin:6px 0 4px;white-space:nowrap}
+.card dl{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;margin:6px 0 0;font-size:14px}
+.card dt{color:var(--mute)}.card dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.card .live{margin-top:8px;padding-top:8px;border-top:1px dashed var(--line);font-size:13.5px;color:var(--mute);font-variant-numeric:tabular-nums}
+.sub{font-size:13px;color:var(--mute)}
+.fig{position:relative;height:300px;background:var(--panel);border:1px solid var(--line);border-radius:10px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.tip{position:absolute;pointer-events:none;background:#0a1020;border:1px solid #2a3a5c;border-radius:6px;padding:6px 9px;font-size:13px;display:none;white-space:nowrap}
+.map{position:relative;aspect-ratio:2/1;background:#02050b;border:1px solid var(--line);border-radius:10px;overflow:hidden}.map canvas{position:absolute;inset:0;width:100%;height:100%}
+.gthead{display:flex;justify-content:space-between;align-items:end;gap:12px;flex-wrap:wrap}
+.legend{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;margin:0 0 8px}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:16px}
+@media(max-width:900px){.two{grid-template-columns:minmax(0,1fr)}}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{padding:5px 8px;border-bottom:1px solid var(--line);text-align:left}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+pre{background:#050913;border:1px solid var(--line);border-radius:8px;padding:10px;overflow-x:auto;font-size:13px}
+details{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin-top:12px}
+summary{cursor:pointer;font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-size:18px;font-weight:600}
+.scroll{overflow-x:auto}
+.copy{font-size:13px;min-height:32px;padding:3px 10px;cursor:pointer;float:right}
+@media (prefers-reduced-motion:reduce){.toast{transition:none}}
+@media(max-width:600px){.row3{grid-template-columns:1fr 1fr}.view{height:66vh}.clock b{font-size:21px}.seg button{font-size:13px;padding:4px 8px;min-height:34px}.clock{padding:4px 8px}}
+</style>
+</head>
+<body>
+<header class="top">
+  <div>
+    <h1>¿Cuándo vuelve la nave a pasar sobre su plataforma?</h1>
+    <p>Simulador de retorno al sitio de lanzamiento para naves reutilizables: tiempo de espera y vueltas a la Tierra según tres modelos de propagación (Kepler, SGP4 y Cowell de alta fidelidad).</p>
+  </div>
+</header>
+<div class="wrap">
+<form class="panel" id="f" autocomplete="off">
+  <label style="margin-bottom:10px">Escenario precargado
+    <select id="scen"><option value="base">Caso base: Starbase, 300 km, i = 30°</option><option value="f15">Flight 15 real: 13-nov-2026 22:47 UTC, 276×278 km, i = 30,5°</option><option value="ksc">KSC, 400 km, i = 51,6°</option><option value="sso">Vandenberg SSO, 500 km, i = 97,4°</option></select></label>
+  <fieldset><legend>Sitio de lanzamiento = sitio de aterrizaje</legend>
+    <label>Sitio <select id="preset"></select></label>
+    <div class="row" style="margin-top:8px">
+      <label>Latitud geodésica [°]<input id="lat" type="number" step="any" min="-89" max="89" required></label>
+      <label>Longitud [° E]<input id="lon" type="number" step="any" min="-180" max="180" required></label>
+    </div>
+  </fieldset>
+  <fieldset><legend>Época de inserción (t₀, UTC)</legend>
+    <div class="row">
+      <label>Fecha<input id="date" type="date" required></label>
+      <label>Hora UTC<input id="time" type="time" step="1" required></label>
+    </div>
+  </fieldset>
+  <fieldset><legend>Orientación terrestre y escalas de tiempo</legend>
+    <label>Modelo
+      <select id="eorMode"><option value="iau">IAU 2006/2000A (CIO) con pyERFA + EOP del IERS</option><option value="simple">Simplificado: GMST, sin precesión-nutación</option></select></label>
+    <div class="row3" style="margin-top:8px" id="eopBox">
+      <label>UT1−UTC [s]<input id="dut1" type="number" step="any"></label>
+      <label>x<sub>p</sub> ["]<input id="xp" type="number" step="any"></label>
+      <label>y<sub>p</sub> ["]<input id="yp" type="number" step="any"></label>
+      <label>dX [mas]<input id="dX" type="number" step="any"></label>
+      <label>dY [mas]<input id="dY" type="number" step="any"></label>
+      <label>TT−UTC [s]<input id="ttutc" type="text" readonly value="69.184"></label>
+    </div>
+    <p class="hint" id="eopHint">EOP interpolados de IERS finals2000A para la fecha de t₀ (editables).</p>
+    <div class="chk"><label><input type="checkbox" id="guia3b">Convenciones de la guía 3b: s′ = 0 y sin dX, dY</label></div>
+    <p class="hint" id="pyStatus">Cargando pyERFA (Pyodide)…</p>
+  </fieldset>
+  <fieldset><legend>Órbita objetivo</legend>
+    <div class="row">
+      <label>Altura de perigeo [km]<input id="hp" type="number" step="any" min="150" value="300"></label>
+      <label>Altura de apogeo [km]<input id="ha" type="number" step="any" min="150" value="300"></label>
+      <label>Inclinación i [°]<input id="inc" type="number" step="any" min="0" max="180" value="30"></label>
+      <label>Arg. de perigeo ω [°]<input id="argp" type="number" step="any" value="0"></label>
+    </div>
+    <label style="margin-top:8px">Dirección en t₀
+      <select id="pass"><option value="asc">Ascendente (hacia el norte, β ∈ [-90°, 90°])</option><option value="desc">Descendente (hacia el sur)</option></select></label>
+    <p class="hint" id="geoHint">Requisito: i ≥ |φgc| del sitio.</p>
+  </fieldset>
+  <fieldset><legend>Nave (valores supuestos)</legend>
+    <div class="row">
+      <label>Masa [kg]<input id="m" type="number" step="any" min="1" value="100000"></label>
+      <label>Área frontal A [m²]<input id="A" type="number" step="any" min="0" value="63.6"></label>
+      <label>Cd<input id="Cd" type="number" step="any" min="0" value="2.2"></label>
+      <label>Cr (presión solar)<input id="Cr" type="number" step="any" min="0" max="2" value="1.3"></label>
+    </div>
+  </fieldset>
+  <fieldset><legend>Criterio de retorno y simulación</legend>
+    <div class="row">
+      <label>Tolerancia de pasada [km]<input id="tol" type="number" step="any" min="1" value="100"></label>
+      <label>Horizonte [días]<input id="days" type="number" step="any" min="0.2" max="15" value="4"></label>
+      <label>Paso de salida / RK4 [s]<input id="dt" type="number" step="any" min="2" max="60" value="10"></label>
+    </div>
+    <div class="chk" style="margin-top:8px"><label><input type="checkbox" id="stopRet" checked>Detener cada nave en su retorno</label></div>
+    <p class="hint">La nave “vuelve” cuando su traza pasa a menos de la tolerancia del sitio (capacidad de corrección lateral en la reentrada, fuera del alcance del modelo).</p>
+  </fieldset>
+  <fieldset><legend>Fuerzas del modelo Cowell</legend>
+    <div class="chk" id="forces">
+      <label><input type="checkbox" value="J2" checked>J2</label>
+      <label><input type="checkbox" value="J3" checked>J3</label>
+      <label><input type="checkbox" value="J4" checked>J4</label>
+      <label><input type="checkbox" value="drag" checked>Drag</label>
+      <label><input type="checkbox" value="sun" checked>Sol</label>
+      <label><input type="checkbox" value="moon" checked>Luna</label>
+      <label><input type="checkbox" value="srp" checked>Presión solar</label>
+    </div>
+  </fieldset>
+  <button class="run" id="run" type="submit">Simular los tres modelos</button>
+  <div class="err" id="err" role="alert"></div>
+  <p class="hint" id="note" role="status" aria-live="polite" style="margin:8px 0 0;color:#ffd27a"></p>
+</form>
+
+<section class="stage">
+  <div class="view" id="view">
+    <div class="loading" id="loading">Cargando el motor 3D…</div>
+    <div class="hud">
+      <div class="hudtop">
+        <div class="clock"><span>Tiempo desde t₀</span><b id="tPlus">T+ 00:00:00</b><span id="tUtc">—</span></div>
+        <div class="ctrls">
+          <div class="seg" id="focus" role="group" aria-label="Foco de cámara">
+            <button type="button" data-f="earth" aria-pressed="true">Tierra</button>
+            <button type="button" data-f="0" aria-pressed="false"><span class="dot" style="background:var(--k)"></span>Nave 1</button>
+            <button type="button" data-f="1" aria-pressed="false"><span class="dot" style="background:var(--s)"></span>Nave 2</button>
+            <button type="button" data-f="2" aria-pressed="false"><span class="dot" style="background:var(--c)"></span>Nave 3</button>
+          </div>
+          <div class="seg" id="frame" role="group" aria-label="Marco de la estela">
+            <button type="button" data-v="ecef" aria-pressed="true">Estela fija a Tierra</button>
+            <button type="button" data-v="eci" aria-pressed="false">Estela inercial</button>
+          </div>
+          <div class="seg" id="gt" role="group" aria-label="Traza terrestre">
+            <button type="button" data-v="1" aria-pressed="true">Traza en superficie</button>
+            <button type="button" data-v="0" aria-pressed="false">Sin traza</button>
+          </div>
+          <div class="seg" id="ships" role="group" aria-label="Filtrar naves y trazas">
+            <button type="button" data-s="all" aria-pressed="true" title="Mostrar las tres naves">Todas</button>
+            <button type="button" data-s="0" aria-pressed="true" title="Mostrar u ocultar Kepler"><span class="dot" style="background:var(--k)"></span>1</button>
+            <button type="button" data-s="1" aria-pressed="true" title="Mostrar u ocultar SGP4"><span class="dot" style="background:var(--s)"></span>2</button>
+            <button type="button" data-s="2" aria-pressed="true" title="Mostrar u ocultar Cowell"><span class="dot" style="background:var(--c)"></span>3</button>
+          </div>
+        </div>
+      </div>
+      <div class="play">
+        <button type="button" id="bPlay" aria-label="Reproducir o pausar">❚❚</button>
+        <button type="button" id="bReset" aria-label="Volver a t₀">⟲</button>
+        <input type="range" id="slider" min="0" max="1000" value="0" aria-label="Tiempo de simulación">
+        <label style="flex-direction:row;align-items:center;gap:6px;color:var(--mute)">Velocidad
+          <select id="speed"><option>60</option><option>300</option><option>1000</option><option selected>3000</option><option>10000</option><option>30000</option></select>×</label>
+      </div>
+    </div>
+    <div class="toast" id="toast"></div>
+  </div>
+
+  <div class="band">
+    <p class="finding" id="finding">Configurá los parámetros y presioná “Simular”.</p>
+    <div class="cards" id="cards"></div>
+  </div>
+
+  <div class="band" style="padding-top:0">
+    <div class="gthead">
+      <div><h2>Traza terrestre: Kepler vs SGP4</h2>
+      <p class="sub" style="margin:0">Punto subsatélite hasta el instante actual. Cowell se omite porque coincide con SGP4 a la escala del mapa.</p></div>
+      <div class="seg" id="gtmode" role="group" aria-label="Vista del mapa">
+        <button type="button" data-v="world" aria-pressed="true">Mundo</button>
+        <button type="button" data-v="zoom" aria-pressed="false">Zoom al sitio</button>
+      </div>
+    </div>
+    <div class="legend" style="margin-top:8px"><span><span class="dot" style="background:var(--k)"></span>Kepler (2 cuerpos)</span><span><span class="dot" style="background:var(--s)"></span>SGP4</span><span><svg width="16" height="12" style="vertical-align:-1px;margin-right:6px"><circle cx="8" cy="6" r="5" fill="none" stroke="#fff" stroke-dasharray="2 2"/></svg>Sitio y tolerancia</span></div>
+    <div class="map" id="map"><canvas id="mapc"></canvas></div>
+  </div>
+
+  <div class="band" style="padding-top:0">
+    <div class="two">
+      <div>
+        <h2>Pasadas cerca del sitio</h2>
+        <div class="legend" id="leg"></div>
+        <div class="fig" id="fig"><svg id="svg" role="img" aria-label="Distancia mínima de cada pasada al sitio en función del tiempo"></svg><div class="tip" id="tip"></div></div>
+        <p class="sub">Cada marca es el mínimo de distancia (arco de círculo máximo) entre el punto subsatélite y el sitio en una pasada. La línea punteada es la tolerancia.</p>
+      </div>
+      <div>
+        <h2>Geometría inicial</h2>
+        <div class="scroll"><table id="geo"></table></div>
+        <details><summary>Elementos medios SGP4 y TLE generado</summary>
+          <p class="sub">SGP4 usa elementos medios (Kozai/Brouwer): se ajustan iterativamente para que SGP4(t₀) reproduzca el estado osculante de la nave.</p>
+          <div class="scroll"><table id="mean"></table></div>
+          <button type="button" class="copy" id="cpy">Copiar TLE</button>
+          <pre id="tle"></pre>
+        </details>
+      </div>
+    </div>
+    <details><summary>Tabla de pasadas (vista de datos)</summary><div class="scroll"><table id="ptab"></table></div></details>
+  </div>
+</section>
+</div>
+
+<script type="text/plain" id="framespy">
+# Orientación terrestre IAU 2006/2000A (CIO) y efemérides Sol/Luna con pyERFA.
+# Se ejecuta en el navegador (Pyodide) y también en Python nativo para validar.
+import numpy as np
+import erfa
+
+AU_KM = 149597870.7
+AS2R = np.pi / 180.0 / 3600.0
+
+
+def compute(jd_utc0, n, dt, dut1, xp_as, yp_as, dX_mas, dY_mas, tab=None, guia=False):
+    """Devuelve las series necesarias para transformar GCRS <-> ITRS.
+
+    jd_utc0 : fecha juliana UTC de t0
+    n, dt   : cantidad de muestras y paso de salida [s]
+    dut1    : UT1-UTC [s]; xp, yp: movimiento polar [arcsec]; dX, dY: correcciones IERS a X, Y [mas]
+    tab     : filas diarias [MJD, xp, yp, UT1-UTC, dX, dY] (00:00 UTC). Si se pasa, los EOP se
+              interpolan linealmente a cada instante (guía 3b, ec. 10); si no, quedan constantes.
+    guia    : convenciones de la guía 3b: s' = 0 y se omiten dX, dY.
+    """
+    t = np.arange(n, dtype=float) * dt
+    y, m, d, fd = erfa.jd2cal(jd_utc0, 0.0)
+    dat = float(erfa.dat(y, m, d, fd))             # TAI-UTC [s]
+    tt_off = (dat + 32.184) / 86400.0               # TT - UTC [días]
+    th = np.arange(0.0, t[-1] + 3601.0, 3600.0)     # grilla horaria
+    mjd0 = jd_utc0 - 2400000.5
+    if tab is not None:                             # interpolación lineal en UTC, ec. (10)
+        T = np.asarray(tab, dtype=float)
+        L = lambda tt, col: np.interp(mjd0 + tt / 86400.0, T[:, 0], T[:, col])
+        dut1_t = L(t, 3)
+        xpH, ypH, dXH, dYH = L(th, 1), L(th, 2), L(th, 4), L(th, 5)
+    else:
+        dut1_t = np.full(n, float(dut1))
+        xpH, ypH = np.full(th.size, float(xp_as)), np.full(th.size, float(yp_as))
+        dXH, dYH = np.full(th.size, float(dX_mas)), np.full(th.size, float(dY_mas))
+    if guia:
+        dXH = dXH * 0.0; dYH = dYH * 0.0
+    ut_off = dut1_t / 86400.0                       # UT1 - UTC [días], por instante
+    d1 = np.full(n, jd_utc0)
+    era = erfa.era00(d1, t / 86400.0 + ut_off)      # Earth Rotation Angle [rad]
+    gmst = erfa.gmst82(d1, t / 86400.0 + ut_off)    # GMST IAU-1982 (para TEME de SGP4) [rad]
+
+    # Grilla horaria para X, Y, s (precesión-nutación, CIO)
+    h1 = np.full(th.size, jd_utc0)
+    X, Y, s = erfa.xys06a(h1, th / 86400.0 + tt_off)
+    X = X + dXH * 1e-3 * AS2R
+    Y = Y + dYH * 1e-3 * AS2R
+    s = erfa.s06(h1, th / 86400.0 + tt_off, X, Y)
+    sp = 0.0 if guia else float(erfa.sp00(jd_utc0, tt_off))   # TIO locator s'
+
+    # Efemérides Sol y Luna cada 10 min (TDB ~ TT), ejes GCRS
+    tm = np.arange(0.0, t[-1] + 601.0, 600.0)
+    m1 = np.full(tm.size, jd_utc0)
+    pvh, pvb = erfa.epv00(m1, tm / 86400.0 + tt_off)
+    sun = -np.asarray(pvh['p']) * AU_KM
+    moon = np.asarray(erfa.moon98(m1, tm / 86400.0 + tt_off)['p']) * AU_KM
+
+    f = lambda a: np.ascontiguousarray(a, dtype=np.float64).ravel()
+    return {
+        'dat': dat, 'sp': sp, 'xp': float(xpH[0]) * AS2R, 'yp': float(ypH[0]) * AS2R, 'dt': float(dt),
+        'xpH': f(xpH * AS2R), 'ypH': f(ypH * AS2R), 'dut1': f(dut1_t),
+        'era': f(era), 'gmst': f(gmst),
+        'th': f(th), 'X': f(X), 'Y': f(Y), 's': f(s),
+        'tm': f(tm), 'sun': f(sun), 'moon': f(moon),
+    }
+</script>
+<script src="three.min.js"></script>
+<script src="OrbitControls.js"></script>
+<script src="sat.js"></script>
+<script src="engine.js"></script>
+<script>
+{
+const E = window.ENGINE, $ = id => document.getElementById(id);
+const COLS = ['#338ced', '#e76624', '#00a888'];
+const NAMES = ['Kepler (2 cuerpos)', 'SGP4', 'Cowell (alta fidelidad)'];
+const DESC = ['Solo gravedad central μ/r²', 'J2–J4 + drag (B*), elementos medios', 'RK4: J2–J4, drag, Sol, Luna, presión solar'];
+const SHAPES = ['circle', 'square', 'tri'];
+const SITES = [
+  ['Starbase, Boca Chica (EE.UU.)', 25.997, -97.157],
+  ['KSC LC-39A, Florida (EE.UU.)', 28.608, -80.604],
+  ['Vandenberg SLC-4E (EE.UU.)', 34.632, -120.611],
+  ['Baikonur (Kazajistán)', 45.965, 63.305],
+  ['Kourou ELA (Guayana Francesa)', 5.239, -52.769],
+  ['Tanegashima (Japón)', 30.400, 130.970],
+  ['Personalizado', null, null]];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const fmtDur = s => { s = Math.max(0, s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60); return h + ' h ' + pad(m) + ' min'; };
+const fmtClock = s => { s = Math.max(0, Math.floor(s)); const d = Math.floor(s / 86400); const h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return 'T+ ' + (d ? d + 'd ' : '') + pad(h) + ':' + pad(m) + ':' + pad(x); };
+function jdToUtc(jd) {
+  const ms = (jd - 2440587.5) * 86400000, d = new Date(Math.round(ms / 1000) * 1000);
+  return d.getUTCFullYear() + '-' + pad(d.getUTCMonth() + 1) + '-' + pad(d.getUTCDate()) + ' ' + pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds()) + ' UTC';
+}
+
+/* ---------- formulario ---------- */
+$('preset').innerHTML = SITES.map((s, i) => `<option value="${i}">${esc(s[0])}</option>`).join('');
+$('preset').addEventListener('change', () => { const s = SITES[+$('preset').value]; if (s[1] !== null) { $('lat').value = s[1]; $('lon').value = s[2]; } geoHint(); });
+['lat', 'lon'].forEach(id => $(id).addEventListener('input', () => { $('preset').value = SITES.length - 1; geoHint(); }));
+$('inc').addEventListener('input', geoHint);
+const now = new Date();
+$('date').value = '2026-12-02';
+$('time').value = '12:00:00'; $('lat').value = SITES[0][1]; $('lon').value = SITES[0][2];
+function geoHint() {
+  const phi = Math.atan((1 - E.C.E2) * Math.tan((+$('lat').value || 0) * E.D2R)) * E.R2D;
+  const i = +$('inc').value;
+  $('geoHint').textContent = `Latitud geocéntrica del sitio φgc = ${phi.toFixed(3)}°. Requisito de lanzamiento directo: i ≥ |φgc|` + (i < Math.abs(phi) || i > 180 - Math.abs(phi) ? ' — no se cumple.' : ' ✓');
+}
+geoHint();
+const SCEN = {
+  base: { preset: 0, date: '2026-12-02', time: '12:00:00', hp: 300, ha: 300, inc: 30, pass: 'asc', tol: 100, days: 4 },
+  f15: { preset: 0, date: '2026-11-13', time: '22:47:00', hp: 276, ha: 278, inc: 30.5, pass: 'desc', tol: 100, days: 3.5 },
+  ksc: { preset: 1, date: '2026-12-02', time: '12:00:00', hp: 400, ha: 400, inc: 51.6, pass: 'asc', tol: 100, days: 4 },
+  sso: { preset: 2, date: '2026-12-02', time: '12:00:00', hp: 500, ha: 500, inc: 97.4, pass: 'asc', tol: 100, days: 7 } };
+$('scen').addEventListener('change', () => {
+  const c = SCEN[$('scen').value]; $('preset').value = c.preset; $('lat').value = SITES[c.preset][1]; $('lon').value = SITES[c.preset][2];
+  if (c.date) $('date').value = c.date; else $('date').value = now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate());
+  for (const k of ['time', 'hp', 'ha', 'inc', 'pass', 'tol', 'days']) $(k).value = c[k];
+  $('argp').value = 0; geoHint(); eopEdited = false; fillEOP(); $('f').requestSubmit();
+});
+function readCfg() {
+  const [Y, Mo, D] = $('date').value.split('-').map(Number), [h, mi, s] = ($('time').value + ':00').split(':').map(Number);
+  const forces = {}; document.querySelectorAll('#forces input').forEach(c => forces[c.value] = c.checked);
+  const dt = Math.min(60, Math.max(2, +$('dt').value || 10));
+  return { lat: +$('lat').value, lon: +$('lon').value, Y, Mo, D, h, mi, s: s || 0, inc: +$('inc').value, hp: +$('hp').value, ha: +$('ha').value,
+    argp: +$('argp').value || 0, pass: $('pass').value, m: +$('m').value, A: +$('A').value, Cd: +$('Cd').value, Cr: +$('Cr').value, Asrp: +$('A').value,
+    tol: +$('tol').value, days: Math.min(15, Math.max(0.2, +$('days').value)), dt, hstep: dt, forces,
+    eor: $('eorMode').value, eop: { dut1: +$('dut1').value || 0, xp: +$('xp').value || 0, yp: +$('yp').value || 0, dX: +$('dX').value || 0, dY: +$('dY').value || 0 }, guia: $('guia3b').checked };
+}
+
+
+/* ---------- EOP (IERS) y pyERFA vía Pyodide ---------- */
+let EOP = null, PY = null, pyReady = null, eopEdited = false;
+const PYO_CDN = 'https://cdn.jsdelivr.net/pyodide/v0.26.4/full/', PYO_LOCAL = new URL('pyodide/', location.href).href;
+// Si el sitio trae su propia copia de Pyodide (carpeta pyodide/ al lado de index.html) se usa esa: funciona sin internet.
+const pyoBase = fetch(PYO_LOCAL + 'pyodide.js', { method: 'HEAD' }).then(r => r.ok ? PYO_LOCAL : PYO_CDN).catch(() => PYO_CDN);
+const eopLoaded = fetch('eop.json').then(r => r.json()).then(j => { EOP = j; fillEOP(); }).catch(() => { $('eopHint').textContent = 'No se pudo cargar la tabla de EOP: ingresá los valores a mano.'; });
+function jdUTCfromForm() { const [Y, Mo, D] = $('date').value.split('-').map(Number), [h, mi, s2] = ($('time').value + ':00').split(':').map(Number); return E.julianDate(Y, Mo, D, h, mi, s2 || 0); }
+function fillEOP() {
+  if (!EOP || eopEdited) return;
+  const mjd = jdUTCfromForm() - 2400000.5, R = EOP.rows;
+  const k = R.findIndex(r => r[0] > mjd);
+  if (k <= 0) { $('eopHint').textContent = 'Fecha fuera de la tabla de EOP (' + R[0][0] + '–' + R[R.length - 1][0] + ' MJD): se usan ceros, editables.'; ['dut1', 'xp', 'yp', 'dX', 'dY'].forEach(i => $(i).value = 0); return; }
+  const a = R[k - 1], b = R[k], f = mjd - a[0], L = i => a[i] + f * (b[i] - a[i]);
+  $('xp').value = L(1).toFixed(6); $('yp').value = L(2).toFixed(6); $('dut1').value = L(3).toFixed(7); $('dX').value = L(4).toFixed(3); $('dY').value = L(5).toFixed(3);
+  $('eopHint').textContent = 'Valores en t₀ de IERS finals2000A (' + (a[6] === 'I' && b[6] === 'I' ? 'observados' : 'incluye predicción') + '). Durante la simulación se interpolan linealmente a cada instante (guía 3b, ec. 10). Si los editás, quedan constantes.';
+}
+['date', 'time'].forEach(id => $(id).addEventListener('change', () => { eopEdited = false; fillEOP(); }));
+['dut1', 'xp', 'yp', 'dX', 'dY'].forEach(id => $(id).addEventListener('input', () => { eopEdited = true; $('eopHint').textContent = 'EOP editados a mano (constantes durante el horizonte).'; }));
+$('eorMode').addEventListener('change', () => { $('eopBox').style.opacity = $('eorMode').value === 'iau' ? 1 : 0.45; });
+function loadPy() {
+  if (pyReady) return pyReady;
+  pyReady = new Promise(async (res, rej) => {
+    const PYO = await pyoBase;
+    const slow = setTimeout(() => { if (!PY) $('pyStatus').textContent += ' (tarda más de lo normal: conexión lenta o el navegador bloquea la descarga)'; }, 60000);
+    const sc = document.createElement('script'); sc.src = PYO + 'pyodide.js';
+    sc.onload = async () => {
+      try {
+        $('pyStatus').textContent = 'Iniciando Python (Pyodide, ' + (PYO === PYO_LOCAL ? 'copia local' : 'CDN') + ')…';
+        PY = await loadPyodide({ indexURL: PYO });
+        $('pyStatus').textContent = 'Descargando numpy y pyERFA…';
+        await PY.loadPackage(['numpy', 'pyerfa']);
+        PY.runPython(document.getElementById('framespy').textContent);
+        $('pyStatus').textContent = 'pyERFA ' + PY.runPython('import erfa; erfa.__version__') + ' listo (IAU 2006/2000A).';
+        clearTimeout(slow); res(PY);
+      } catch (e) { clearTimeout(slow); rej(e); }
+    };
+    sc.onerror = () => rej(new Error('No se pudo descargar Pyodide'));
+    document.head.appendChild(sc);
+  });
+  pyReady.catch(e => { $('pyStatus').textContent = 'pyERFA no disponible (' + e.message + '). Se usa el modelo simplificado.'; });
+  return pyReady;
+}
+loadPy();
+async function makeProvider(cfg) {
+  if (cfg.eor !== 'iau') return null;
+  const py = await loadPy();
+  const jd0 = E.julianDate(cfg.Y, cfg.Mo, cfg.D, cfg.h, cfg.mi, cfg.s), N = Math.ceil(cfg.days * 86400 / cfg.dt) + 1;
+  let tab = null;   // EOP diarios que cubren el horizonte, para interpolarlos a cada instante (guía 3b, ec. 10)
+  if (EOP && !eopEdited) { const m0 = jd0 - 2400000.5; tab = EOP.rows.filter(r => r[0] >= m0 - 1 && r[0] <= m0 + cfg.days + 2).map(r => r.slice(0, 6)); if (tab.length < 2) tab = null; }
+  const pyTab = tab ? py.toPy(tab) : null;
+  const G = py.globals.get('compute')(jd0, N, cfg.dt, cfg.eop.dut1, cfg.eop.xp, cfg.eop.yp, cfg.eop.dX, cfg.eop.dY, pyTab, cfg.guia).toJs({ dict_converter: Object.fromEntries });
+  if (pyTab) pyTab.destroy();
+  G.eopVar = !!tab;
+  $('ttutc').value = (G.dat + 32.184).toFixed(3);
+  return E.providerIAU(G, jd0);
+}
+
+/* ---------- escena 3D ---------- */
+const view = $('view');
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+view.prepend(renderer.domElement);
+$('loading').remove();
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(45, 1, 0.001, 500);
+camera.position.set(0.8, 1.6, 4.2);
+const controls = new THREE.OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.minDistance = 1.25; controls.maxDistance = 30;
+scene.add(new THREE.AmbientLight(0x8899bb, 0.45));
+const sun = new THREE.DirectionalLight(0xffffff, 1.05); scene.add(sun);
+{ // estrellas
+  const n = 2500, p = new Float32Array(n * 3);
+  for (let k = 0; k < n; k++) { const u = Math.random() * 2 - 1, t = Math.random() * 6.283, r = 120; p.set([r * Math.sqrt(1 - u * u) * Math.cos(t), r * u, r * Math.sqrt(1 - u * u) * Math.sin(t)], 3 * k); }
+  const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.BufferAttribute(p, 3));
+  scene.add(new THREE.Points(gg, new THREE.PointsMaterial({ color: 0xaab8d8, size: 0.25, sizeAttenuation: true })));
+}
+const earth = new THREE.Group(); scene.add(earth);
+const tex = new THREE.TextureLoader().load('earth.jpg', () => { needsRender = true; });
+const globe = new THREE.Mesh(new THREE.SphereGeometry(1, 128, 96), new THREE.MeshPhongMaterial({ map: tex, shininess: 6, specular: 0x222833 }));
+earth.add(globe);
+const atm = new THREE.Mesh(new THREE.SphereGeometry(1.025, 64, 48), new THREE.MeshBasicMaterial({ color: 0x4aa3ff, transparent: true, opacity: 0.08, side: THREE.BackSide }));
+scene.add(atm);
+// ejes de referencia: eje polar
+{ const gg = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, -1.35, 0), new THREE.Vector3(0, 1.35, 0)]);
+  scene.add(new THREE.Line(gg, new THREE.LineBasicMaterial({ color: 0x5a6a8a }))); }
+const site = new THREE.Group(); earth.add(site);
+{ const pin = new THREE.Mesh(new THREE.SphereGeometry(0.012, 16, 12), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.02, 0.026, 40), new THREE.MeshBasicMaterial({ color: 0xffffff, side: THREE.DoubleSide, transparent: true, opacity: .85 }));
+  site.add(pin); site.add(ring); site.userData.ring = ring; }
+const toT = (x, y, z, out) => out.set(x / E.C.RE, z / E.C.RE, -y / E.C.RE);
+
+let sim = null, objs = [], t = 0, tMax = 1, playing = true, focus = 'earth', frame = 'ecef', showGT = true, showShip = [true, true, true], zoom = 0.45, needsRender = true;
+const camTarget = new THREE.Vector3(), tmp = new THREE.Vector3(), tmp2 = new THREE.Vector3(), rotM = new THREE.Matrix4();
+
+function clearObjs() { for (const o of objs) { o.parent && o.parent.remove(o); o.geometry && o.geometry.dispose(); } objs = []; }
+function lineFrom(arr, color, opacity, parent) {
+  const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.BufferAttribute(arr, 3)); gg.setDrawRange(0, 1);
+  const ln = new THREE.Line(gg, new THREE.LineBasicMaterial({ color, transparent: opacity < 1, opacity }));
+  ln.frustumCulled = false; parent.add(ln); objs.push(ln); return ln;
+}
+function buildScene() {
+  clearObjs();
+  const st = sim.st, dt = sim.dt;
+  const sp = new THREE.Vector3(); toT(st.siteITRF[0], st.siteITRF[1], st.siteITRF[2], sp);
+  site.position.copy(sp).multiplyScalar(1.001); site.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), sp.clone().normalize());
+  sim.tracks.forEach((tr, j) => {
+    const n = tr.n, eci = new Float32Array(n * 3), ecef = new Float32Array(n * 3), gt = new Float32Array(n * 3);
+    for (let k = 0; k < n; k++) {
+      toT(tr.x[k], tr.y[k], tr.z[k], tmp); eci.set([tmp.x, tmp.y, tmp.z], 3 * k);
+      toT(tr.ex[k], tr.ey[k], tr.ez[k], tmp); ecef.set([tmp.x, tmp.y, tmp.z], 3 * k);
+      tmp.normalize().multiplyScalar(1.003); gt.set([tmp.x, tmp.y, tmp.z], 3 * k);
+    }
+    const col = new THREE.Color(COLS[j]);
+    tr.lEci = lineFrom(eci, col, 0.9, scene); tr.lEcef = lineFrom(ecef, col, 0.9, earth); tr.lGt = lineFrom(gt, col, 0.55, earth);
+    const ship = new THREE.Group();
+    ship.add(new THREE.Mesh(new THREE.SphereGeometry(0.018, 16, 12), new THREE.MeshBasicMaterial({ color: col })));
+    const halo = new THREE.Mesh(new THREE.SphereGeometry(0.034, 16, 12), new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.25 }));
+    ship.add(halo); scene.add(ship); objs.push(ship); tr.ship = ship;
+    tr.landedShown = false;
+  });
+  computeTmax();
+  t = 0; playing = true; $('bPlay').textContent = '❚❚'; if (typeof lastMapT !== 'undefined') lastMapT = -1;
+  applyVis();
+}
+function computeTmax() {
+  const dt = sim.dt, stop = $('stopRet').checked;
+  const ends = sim.tracks.map(tr => stop && tr.ret ? tr.ret.t + 900 : (tr.n - 1) * dt);
+  tMax = Math.min(Math.max(...ends), (sim.N - 1) * dt);
+}
+$('stopRet').addEventListener('change', () => { if (!sim) return; computeTmax(); t = Math.min(t, tMax); lastMapT = -1; sim.tracks.forEach((tr, j) => { tr.landedShown = false; $('card' + j) && $('card' + j).classList.remove('landed'); }); });
+function applyVis() {
+  if (!sim) return;
+  sim.tracks.forEach((tr, j) => { const on = showShip[j]; tr.lEci.visible = on && frame === 'eci'; tr.lEcef.visible = on && frame === 'ecef'; tr.lGt.visible = on && showGT; tr.ship.visible = on; });
+  for (let j = 0; j < 3; j++) { const c = $('card' + j); if (c) c.classList.toggle('off', !showShip[j]); }
+  lastMapT = -1; drawChart();
+  needsRender = true;
+}
+function stateAt(tr, tt) {          // posición (three) interpolada y velocidad aproximada
+  const dt = sim.dt, stop = $('stopRet').checked; let tEnd = (tr.n - 1) * dt; if (tr.ret && stop) tEnd = Math.min(tEnd, tr.ret.t);
+  const tc = Math.min(tt, tEnd), f = tc / dt, k = Math.min(tr.n - 2, Math.floor(f)), a = f - k;
+  const x = tr.x[k] + a * (tr.x[k + 1] - tr.x[k]), y = tr.y[k] + a * (tr.y[k + 1] - tr.y[k]), z = tr.z[k] + a * (tr.z[k + 1] - tr.z[k]);
+  return { p: toT(x, y, z, new THREE.Vector3()), v: toT(tr.x[k + 1] - tr.x[k], tr.y[k + 1] - tr.y[k], tr.z[k + 1] - tr.z[k], new THREE.Vector3()).normalize(), k, a, tc, landed: tt >= tEnd && !!tr.ret && stop, end: tt >= tEnd };
+}
+function toast(msg) { const el = $('toast'); el.textContent = msg; el.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => el.classList.remove('on'), 3200); }
+
+function update() {
+  if (!sim) return;
+  const st = sim.st, jd = st.jd0 + t / 86400;
+  const M = sim.P.itrf2gcrs(t);   // ITRF -> GCRS ; en ejes de three.js: B M Bᵀ con B(x,y,z) = (x, z, -y)
+  rotM.set(M[0], M[2], -M[1], 0, M[6], M[8], -M[7], 0, -M[3], -M[5], M[4], 0, 0, 0, 0, 1);
+  earth.quaternion.setFromRotationMatrix(rotM);
+  const s = sim.P.sun(t); toT(s[0], s[1], s[2], tmp).normalize().multiplyScalar(50); sun.position.copy(tmp);
+  site.userData.ring.scale.setScalar(1 + 0.35 * Math.sin(performance.now() / 250));
+  sim.tracks.forEach((tr, j) => {
+    const S = stateAt(tr, t), cnt = Math.min(tr.n, S.k + 2);
+    for (const l of [tr.lEci, tr.lEcef, tr.lGt]) l.geometry.setDrawRange(0, cnt);
+    tr.ship.position.copy(S.p); tr.ship.scale.setScalar(Math.max(0.02, camera.position.distanceTo(S.p) * 0.24)); tr.cur = S;
+    if (S.landed && !tr.landedShown) { tr.landedShown = true; if (showShip[j]) toast(`${NAMES[j]}: pasa sobre el sitio a ${fmtDur(tr.ret.t)} — ${tr.ret.rev.toFixed(2)} vueltas`); $('card' + j).classList.add('landed'); }
+    if (!S.landed && tr.landedShown) { tr.landedShown = false; $('card' + j).classList.remove('landed'); }
+    const lv = $('live' + j);
+    if (lv) {
+      const k = S.k, d = tr.d[k] + S.a * (tr.d[Math.min(k + 1, tr.n - 1)] - tr.d[k]), alt = Math.hypot(tr.x[k], tr.y[k], tr.z[k]) - E.C.RE;
+      lv.textContent = S.landed ? 'Sobre el sitio · trayectoria finalizada' : S.end ? `Fin del horizonte · ${tr.rev[k].toFixed(2)} vueltas` :
+        `Ahora: ${tr.rev[k].toFixed(2)} vueltas · h ${alt.toFixed(0)} km · a ${d.toFixed(0)} km del sitio`;
+    }
+  });
+  $('tPlus').textContent = fmtClock(t); $('tUtc').textContent = jdToUtc(jd);
+  $('slider').value = Math.round(1000 * t / tMax);
+  drawCursor(); drawMap();
+}
+function placeCamera(dtReal) {
+  if (focus === 'earth' || !sim) { controls.enabled = true; controls.update(); return; }
+  controls.enabled = false;
+  const tr = sim.tracks[+focus], S = tr.cur || stateAt(tr, t);
+  const rhat = tmp.copy(S.p).normalize();
+  const up = tmp2.copy(S.v).sub(rhat.clone().multiplyScalar(S.v.dot(rhat))).normalize();
+  const want = S.p.clone().add(rhat.clone().multiplyScalar(zoom));
+  camera.position.lerp(want, Math.min(1, dtReal * 6));
+  camera.up.copy(up); camera.lookAt(S.p);
+}
+view.addEventListener('wheel', e => { if (focus !== 'earth') { e.preventDefault(); zoom = Math.min(4, Math.max(0.08, zoom * (e.deltaY > 0 ? 1.12 : 0.89))); } }, { passive: false });
+
+function resize() { const w = view.clientWidth, h = view.clientHeight; renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); needsRender = true; }
+const roV = new ResizeObserver(resize); roV.observe(view); resize();
+let last = performance.now();
+function loop(now) {
+  const dtR = Math.min(0.1, (now - last) / 1000); last = now;
+  if (sim && playing) { t = Math.min(tMax, t + dtR * +$('speed').value); if (t >= tMax) { playing = false; $('bPlay').textContent = '▶'; } }
+  update(); placeCamera(dtR);
+  if (focus === 'earth') { camera.up.set(0, 1, 0); }
+  renderer.render(scene, camera);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+/* ---------- controles ---------- */
+$('bPlay').addEventListener('click', () => { if (!sim) return; if (t >= tMax) t = 0; playing = !playing; $('bPlay').textContent = playing ? '❚❚' : '▶'; });
+$('bReset').addEventListener('click', () => { t = 0; sim && sim.tracks.forEach((tr, j) => { tr.landedShown = false; $('card' + j) && $('card' + j).classList.remove('landed'); }); });
+$('slider').addEventListener('input', () => { t = tMax * $('slider').value / 1000; });
+function seg(id, fn) { $(id).addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $(id).querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); fn(b); }); }
+seg('focus', b => { focus = b.dataset.f; if (focus === 'earth') { camera.up.set(0, 1, 0); camera.position.set(0.8, 1.6, 4.2); controls.target.set(0, 0, 0); } });
+seg('frame', b => { frame = b.dataset.v; applyVis(); });
+seg('gt', b => { showGT = b.dataset.v === '1'; applyVis(); });
+// filtro de naves: cada botón prende/apaga su nave (traza 3D, estela, mapa y gráfico); siempre queda al menos una
+$('ships').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.s === 'all') showShip = [true, true, true];
+  else { const j = +b.dataset.s, nxt = showShip.slice(); nxt[j] = !nxt[j]; if (nxt.some(Boolean)) showShip = nxt; else return toast('Tiene que quedar al menos una nave visible'); }
+  $('ships').querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x.dataset.s === 'all' ? showShip.every(Boolean) : showShip[+x.dataset.s]));
+  applyVis();
+});
+
+
+/* ---------- mapa de traza terrestre (Kepler vs SGP4) ---------- */
+const mapc = $('mapc'), mctx = mapc.getContext('2d'), mapImg = new Image();
+let gtMode = 'world', mapW = 0, mapH = 0, lastMapT = -1;
+mapImg.onload = () => { lastMapT = -1; };
+mapImg.src = 'earth.jpg';
+function mapResize() { const r = mapc.getBoundingClientRect(), d = Math.min(devicePixelRatio, 2); mapW = r.width; mapH = r.height; mapc.width = Math.round(mapW * d); mapc.height = Math.round(mapH * d); mctx.setTransform(d, 0, 0, d, 0, 0); lastMapT = -1; }
+const roM = new ResizeObserver(mapResize); roM.observe(mapc);
+seg('gtmode', b => { gtMode = b.dataset.v; lastMapT = -1; });
+function mapView() {
+  if (gtMode === 'world' || !sim) return { lo0: -180, lo1: 180, la0: -90, la1: 90 };
+  const la = sim.st.phiGc * E.R2D, lo = sim.st.lam * E.R2D;
+  return { lo0: lo - 20, lo1: lo + 20, la0: la - 10, la1: la + 10 };
+}
+function drawMap() {
+  if (!sim || !mapW || t === lastMapT) return; lastMapT = t;
+  const V = mapView(), W = mapW, H = mapH, c = mctx, R2D = E.R2D;
+  const X = lo => (lo - V.lo0) / (V.lo1 - V.lo0) * W, Y = la => (V.la1 - la) / (V.la1 - V.la0) * H;
+  c.clearRect(0, 0, W, H);
+  if (mapImg.complete && mapImg.naturalWidth) {
+    const iw = mapImg.naturalWidth, ih = mapImg.naturalHeight;
+    c.globalAlpha = 0.75;
+    c.drawImage(mapImg, (V.lo0 + 180) / 360 * iw, (90 - V.la1) / 180 * ih, (V.lo1 - V.lo0) / 360 * iw, (V.la1 - V.la0) / 180 * ih, 0, 0, W, H);
+    c.globalAlpha = 1; c.fillStyle = 'rgba(4,8,18,.35)'; c.fillRect(0, 0, W, H);
+  }
+  // grilla
+  const st = gtMode === 'world' ? 30 : 5;
+  c.strokeStyle = 'rgba(200,215,240,.18)'; c.lineWidth = 1; c.fillStyle = 'rgba(220,230,250,.75)'; c.font = '11px Barlow, sans-serif';
+  for (let lo = Math.ceil(V.lo0 / st) * st; lo <= V.lo1; lo += st) { const x = X(lo); c.beginPath(); c.moveTo(x, 0); c.lineTo(x, H); c.stroke(); if ((W > 420 || lo % 60 === 0) && x > 40 && x < W - 30) c.fillText(lo + '°', x + 3, H - 5); }
+  for (let la = Math.ceil(V.la0 / st) * st; la <= V.la1; la += st) { const y = Y(la); c.beginPath(); c.moveTo(0, y); c.lineTo(W, y); c.stroke(); if (y > 30 && y < H - 22) c.fillText(la + '°', 3, y - 3); }
+  // tolerancia alrededor del sitio
+  const sl = sim.st.phiGc, sL = sim.st.lam, del = sim.cfg.tol / E.C.RE;
+  c.setLineDash([4, 3]); c.strokeStyle = '#ffffff'; c.lineWidth = 1.3; c.beginPath();
+  for (let a = 0; a <= 360; a += 6) { const b = a * E.D2R, la2 = Math.asin(Math.sin(sl) * Math.cos(del) + Math.cos(sl) * Math.sin(del) * Math.cos(b));
+    const lo2 = sL + Math.atan2(Math.sin(b) * Math.sin(del) * Math.cos(sl), Math.cos(del) - Math.sin(sl) * Math.sin(la2));
+    const x = X(lo2 * R2D), y = Y(la2 * R2D); a ? c.lineTo(x, y) : c.moveTo(x, y); }
+  c.stroke(); c.setLineDash([]);
+  c.fillStyle = '#fff'; c.beginPath(); c.arc(X(sL * R2D), Y(sl * R2D), 3.5, 0, 6.3); c.fill();
+  // trazas (Kepler = 0, SGP4 = 1)
+  const labels = [];
+  [0, 1].filter(j => showShip[j]).forEach(j => {
+    const tr = sim.tracks[j]; let tEnd = (tr.n - 1) * sim.dt; if (tr.ret && $('stopRet').checked) tEnd = Math.min(tEnd, tr.ret.t);
+    const kmax = Math.min(tr.n - 1, Math.floor(Math.min(t, tEnd) / sim.dt));
+    c.strokeStyle = COLS[j]; c.lineWidth = gtMode === 'world' ? 1.3 : 2; c.globalAlpha = 0.95; c.beginPath();
+    let px = null;
+    for (let k = 0; k <= kmax; k++) {
+      const lo = tr.lon[k] * R2D, la = tr.lat[k] * R2D, x = X(lo), y = Y(la);
+      if (px === null || Math.abs(lo - px) > 180) c.moveTo(x, y); else c.lineTo(x, y);
+      px = lo;
+    }
+    c.stroke(); c.globalAlpha = 1;
+    // posición actual
+    c.fillStyle = COLS[j]; c.strokeStyle = '#02050b'; c.lineWidth = 2; c.beginPath(); c.arc(X(tr.lon[kmax] * R2D), Y(tr.lat[kmax] * R2D), 5, 0, 6.3); c.fill(); c.stroke();
+    // pasadas cercanas ya ocurridas
+    for (const p of tr.passes) {
+      if (p.t > t || p.t > tEnd + 1 || p.d > (gtMode === 'zoom' ? Math.max(4 * sim.cfg.tol, 500) : Math.max(3 * sim.cfg.tol, 300))) continue;
+      const x = X(tr.lon[p.k] * R2D), y = Y(tr.lat[p.k] * R2D), ret = p === tr.ret;
+      c.strokeStyle = COLS[j]; c.lineWidth = 2; c.beginPath(); c.arc(x, y, ret ? 8 : 4, 0, 6.3); c.stroke();
+      if (gtMode === 'zoom' || ret) labels.push({ x, y, j, txt: (ret ? 'retorno ' : '') + (p.t / 3600).toFixed(1).replace('.', ',') + ' h · ' + Math.round(p.d) + ' km' });
+    }
+  });
+  // etiquetas sin superposición (desplazamiento vertical simple)
+  c.font = '12px Barlow, sans-serif'; const used = [];
+  for (const L of labels.sort((a, b) => a.y - b.y)) {
+    const w = c.measureText(L.txt).width + 10; let x = Math.min(W - w - 4, L.x + 10), y = L.y - 8;
+    for (const u of used) if (x < u.x + u.w && x + w > u.x && Math.abs(y - u.y) < 18) y = u.y + 18;
+    used.push({ x, y, w });
+    c.fillStyle = 'rgba(7,11,20,.85)'; c.fillRect(x, y - 12, w, 17); c.fillStyle = COLS[L.j]; c.fillRect(x, y - 12, 3, 17);
+    c.fillStyle = '#e8eef9'; c.fillText(L.txt, x + 6, y + 1);
+  }
+  c.fillStyle = '#e8eef9'; c.font = '600 13px Barlow, sans-serif';
+  c.fillText(gtMode === 'world' ? 'Proyección equirectangular' : 'Zoom ±20° lon / ±10° lat alrededor del sitio', 8, 18);
+}
+
+/* ---------- resultados ---------- */
+function renderResults() {
+  const st = sim.st, tol = sim.cfg.tol, k0 = sim.tracks[0].ret;
+  $('cards').innerHTML = sim.tracks.map((tr, j) => {
+    const r = tr.ret, b = tr.best;
+    const delta = r && k0 && j > 0 ? (r.t - k0.t) / 3600 : null;
+    const body = r ? `<div class="big">${fmtDur(r.t)}</div>
+      <dl><dt>Vueltas a la Tierra</dt><dd>${r.rev.toFixed(2)}</dd>
+      <dt>Distancia en la pasada</dt><dd>${r.d.toFixed(1)} km</dd>
+      <dt>Tipo de pasada</dt><dd>${r.asc ? 'ascendente' : 'descendente'}</dd>
+      <dt>Paso sobre el sitio</dt><dd>${jdToUtc(st.jd0 + r.t / 86400)}</dd>
+      ${delta !== null ? `<dt>Δ respecto de Kepler</dt><dd>${delta >= 0 ? '+' : ''}${delta.toFixed(2)} h</dd>` : ''}</dl>`
+      : `<div class="big">Sin retorno</div><dl><dt>Horizonte</dt><dd>${sim.cfg.days} días</dd>
+      <dt>Mejor pasada</dt><dd>${b ? b.d.toFixed(1) + ' km a ' + fmtDur(b.t) : '—'}</dd>
+      ${tr.decayed ? `<dt>Reentrada</dt><dd>${fmtDur(tr.decayT)}</dd>` : ''}</dl>`;
+    return `<article class="card" id="card${j}" style="--col:${COLS[j]}"><h3><span class="dot" style="background:${COLS[j]}"></span>Nave ${j + 1} · ${esc(NAMES[j])}</h3>
+      <div class="sub">${esc(DESC[j])}</div>${body}<div class="live" id="live${j}"></div></article>`;
+  }).join('');
+  // hallazgo principal
+  const rr = sim.tracks.map(tr => tr.ret);
+  let f;
+  if (rr.every(Boolean)) {
+    const dKS = (rr[1].t - rr[0].t) / 3600, dSC = Math.abs(rr[2].t - rr[1].t) / 60;
+    f = `Con tolerancia de ${tol} km, Kepler predice el retorno a ${fmtDur(rr[0].t)} (${rr[0].rev.toFixed(2)} vueltas); SGP4 a ${fmtDur(rr[1].t)} y Cowell a ${fmtDur(rr[2].t)}. ` +
+      (Math.abs(dKS) < 0.05 ? 'Los tres modelos coinciden en la pasada de retorno.' :
+        `Ignorar las perturbaciones desplaza la respuesta ${Math.abs(dKS).toFixed(1)} h${dSC < 5 ? ', mientras que SGP4 y Cowell difieren en menos de 5 min.' : '.'}`);
+  } else {
+    f = `Con tolerancia de ${tol} km y horizonte de ${sim.cfg.days} días: ` + sim.tracks.map((tr, j) => `${NAMES[j]} ${tr.ret ? 'retorna a ' + fmtDur(tr.ret.t) : 'no retorna'}`).join('; ') + '. Probá aumentar la tolerancia o el horizonte.';
+  }
+  $('finding').textContent = f;
+  // geometría
+  const R = E.R2D, fit = sim.tracks[1].fit;
+  const iau = sim.P.mode === 'iau', xys = sim.P.XYs(0), AS = R * 3600, deg = x => (((x * R) % 360 + 360) % 360).toFixed(4) + '°';
+  const odot = -1.5 * Math.sqrt(E.C.MU / st.a ** 3) * E.C.J2 * (E.C.RE / st.p) ** 2 * Math.cos(st.i);
+  const rows = [['Modelo de orientación', iau ? 'IAU 2006/2000A (CIO), pyERFA' : 'Simplificado (GMST, sin P-N)'],
+    ...(iau ? [['TT − UTC / UT1 − UTC', (sim.P.dat + 32.184).toFixed(3) + ' s / ' + sim.cfg.eop.dut1.toFixed(5) + ' s'],
+      ['X, Y, s (CIP) en t₀', (xys[0] * AS).toFixed(3) + '″, ' + (xys[1] * AS).toFixed(3) + '″, ' + (xys[2] * AS * 1000).toFixed(2) + ' mas'],
+      ['xp, yp en t₀', (sim.P.xp * AS).toFixed(4) + '″, ' + (sim.P.yp * AS).toFixed(4) + '″'],
+      ['EOP durante el horizonte', (sim.P.eopVar ? 'interpolados linealmente a cada instante' : 'constantes (valores de t₀)') + (sim.cfg.guia ? ' · s′ = 0, sin dX/dY' : '')],
+      ['θERA(t₀) / θGMST82(t₀)', deg(st.era0) + ' / ' + deg(st.gmst0)]] : [['θGMST(t₀)', deg(st.era0)]]),
+    ['Sitio en ' + (iau ? 'CIRS' : 'TOD') + ': α (= θLST) / δ', deg(st.alpha) + ' / ' + (st.delta * R).toFixed(4) + '°'],
+    ['Azimut de lanzamiento β', (st.az * R).toFixed(3) + '°'],
+    ['Argumento de latitud u₀ / λu', (st.u0 * R).toFixed(4) + '° / ' + (st.lamU * R).toFixed(4) + '°'],
+    ['i / Ω respecto del ecuador verdadero (CIRS)', (st.i * R).toFixed(4) + '° / ' + deg(st.O)],
+    ...(iau ? [['i / Ω en GCRF (J2000)', (st.gcrs.i * R).toFixed(4) + '° / ' + deg(st.gcrs.O)]] : []),
+    ['Semieje a / excentricidad e', st.a.toFixed(3) + ' km / ' + st.e.toFixed(6)], ['Período kepleriano P', (st.T / 60).toFixed(3) + ' min'],
+    ['Ω̇ secular por J2', (odot * 86400 * R).toFixed(4) + ' °/día'],
+    ['Corrimiento de traza por vuelta', (-(E.C.WE - odot) * st.T * R).toFixed(3) + '° de longitud'],
+    ['r₀ ' + (iau ? 'GCRF' : 'ECI') + ' [km]', st.r0.map(v => v.toFixed(3)).join(', ')], ['v₀ [km/s]', st.v0.map(v => v.toFixed(5)).join(', ')]];
+  $('geo').innerHTML = rows.map(r => `<tr><td>${esc(r[0])}</td><td class="n">${esc(r[1])}</td></tr>`).join('');
+  const m = fit.mean;
+  $('mean').innerHTML = [['n̄ [rev/día]', m.nRevDay.toFixed(8)], ['ē', m.e.toFixed(7)], ['ī', m.i.toFixed(4) + '°'], ['Ω̄', m.O.toFixed(4) + '°'], ['ω̄', m.w.toFixed(4) + '°'], ['M̄', m.M.toFixed(4) + '°'],
+    ['B* = ½ (Cd A/m) ρ₀ R⊕', fit.bstar.toExponential(5) + ' 1/R⊕'], ['Iteraciones / residuo en r₀', fit.iters + ' / ' + (fit.posErr * 1e6).toFixed(2) + ' mm']]
+    .map(r => `<tr><td>${esc(r[0])}</td><td class="n">${esc(r[1])}</td></tr>`).join('');
+  $('tle').textContent = makeTLE(st.jd0, m, fit.bstar);
+  // tabla de pasadas
+  const ps = []; sim.tracks.forEach((tr, j) => tr.passes.filter(p => p.d < Math.max(4 * tol, 400)).forEach(p => ps.push([j, p])));
+  ps.sort((a, b) => a[1].t - b[1].t);
+  $('ptab').innerHTML = '<thead><tr><th>Modelo</th><th class="n">T+ [h]</th><th class="n">Vueltas</th><th class="n">Distancia [km]</th><th>Pasada</th><th>Retorno</th></tr></thead><tbody>' +
+    ps.map(([j, p]) => `<tr><td><span class="dot" style="background:${COLS[j]}"></span>${esc(NAMES[j])}</td><td class="n">${(p.t / 3600).toFixed(3)}</td><td class="n">${p.rev.toFixed(2)}</td><td class="n">${p.d.toFixed(1)}</td><td>${p.asc ? 'asc.' : 'desc.'}</td><td>${p === sim.tracks[j].ret ? '✓' : ''}</td></tr>`).join('') + '</tbody>';
+  $('leg').innerHTML = NAMES.map((n, j) => `<span><svg width="14" height="14" style="vertical-align:-2px;margin-right:6px">${shape(j, 7, 7, 5, COLS[j])}</svg>${esc(n)}</span>`).join('') +
+    `<span><svg width="22" height="10" style="margin-right:6px"><line x1="0" y1="5" x2="22" y2="5" stroke="#93a3bf" stroke-dasharray="4 3" stroke-width="1.5"/></svg>Tolerancia ${tol} km</span>`;
+  drawChart();
+}
+function makeTLE(jd, m, bstar) {
+  const d = new Date((jd - 2440587.5) * 86400000), y = d.getUTCFullYear();
+  const doy = (jd - (Date.UTC(y, 0, 1) / 86400000 + 2440587.5)) + 1;
+  const ff = (v, w, p) => v.toFixed(p).padStart(w, ' ');
+  const bs = (() => { if (!bstar) return ' 00000+0'; const e = Math.floor(Math.log10(Math.abs(bstar))) + 1; let man = Math.round(Math.abs(bstar) / 10 ** e * 1e5), ee = e; if (man >= 1e5) { man = 1e4; ee++; } return (bstar < 0 ? '-' : ' ') + String(man).padStart(5, '0') + (ee < 0 ? '-' : '+') + Math.abs(ee); })();
+  const ck = s => { let c = 0; for (const ch of s) { if (ch >= '0' && ch <= '9') c += +ch; else if (ch === '-') c++; } return c % 10; };
+  const l1 = '1 99999U 26999A   ' + pad(y % 100) + doy.toFixed(8).padStart(12, '0') + '  .00000000  00000+0 ' + bs + ' 0  999';
+  const l2 = '2 99999 ' + ff(m.i, 8, 4) + ' ' + ff(m.O, 8, 4) + ' ' + m.e.toFixed(7).slice(2) + ' ' + ff(m.w, 8, 4) + ' ' + ff(m.M, 8, 4) + ' ' + ff(m.nRevDay, 11, 8) + '    1';
+  return l1 + ck(l1) + '\n' + l2 + ck(l2);
+}
+$('cpy').addEventListener('click', () => { navigator.clipboard && navigator.clipboard.writeText($('tle').textContent).then(() => toast('TLE copiado'), () => toast('No se pudo copiar')); });
+
+/* ---------- gráfico de pasadas ---------- */
+const svg = $('svg'), tip = $('tip');
+function shape(j, x, y, r, col) {
+  if (j === 0) return `<circle cx="${x}" cy="${y}" r="${r}" fill="${col}"/>`;
+  if (j === 1) return `<rect x="${x - r * .9}" y="${y - r * .9}" width="${r * 1.8}" height="${r * 1.8}" rx="1.5" fill="${col}"/>`;
+  return `<path d="M${x},${y - r * 1.1}L${x + r},${y + r * .8}L${x - r},${y + r * .8}Z" fill="${col}"/>`;
+}
+let chartPts = [], CH = null;
+function drawChart() {
+  if (!sim) return;
+  const W = svg.clientWidth, H = svg.clientHeight, ml = 52, mr = 16, mt = 14, mb = 44;
+  const tol = sim.cfg.tol, yMax = Math.min(3000, Math.max(4 * tol, 400)), xMax = sim.cfg.days * 24;
+  const X = h => ml + (W - ml - mr) * h / xMax, Y = d => mt + (H - mt - mb) * (1 - Math.min(d, yMax) / yMax);
+  CH = { X, xMax, ml, mr, W, H, mt, mb };
+  let s = '';
+  const nY = 5; for (let i = 0; i <= nY; i++) { const v = yMax * i / nY, yy = Y(v); s += `<line x1="${ml}" x2="${W - mr}" y1="${yy}" y2="${yy}" stroke="#1d2a44"/><text x="${ml - 6}" y="${yy + 4}" text-anchor="end" font-size="12" fill="#93a3bf">${Math.round(v)}</text>`; }
+  const step = xMax <= 30 ? 6 : xMax <= 100 ? 12 : 24;
+  for (let h = 0; h <= xMax + 1e-9; h += step) { const xx = X(h); s += `<text x="${xx}" y="${H - mb + 18}" text-anchor="middle" font-size="12" fill="#93a3bf">${h}</text>`; }
+  s += `<text x="${(ml + W - mr) / 2}" y="${H - 6}" text-anchor="middle" font-size="12" fill="#93a3bf">tiempo desde t₀ [h]</text>`;
+  if (W > 520) s += `<text x="${ml}" y="${mt - 2}" font-size="12" fill="#93a3bf">km</text>`;
+  s += `<line x1="${ml}" x2="${W - mr}" y1="${Y(tol)}" y2="${Y(tol)}" stroke="#93a3bf" stroke-dasharray="5 4" stroke-width="1.5"/>`;
+  chartPts = [];
+  sim.tracks.forEach((tr, j) => showShip[j] && tr.passes.forEach(p => {
+    if (p.d > yMax) return; const x = X(p.t / 3600), y = Y(p.d);
+    chartPts.push({ x, y, j, p });
+    if (p === tr.ret) s += `<circle cx="${x}" cy="${y}" r="10" fill="none" stroke="${COLS[j]}" stroke-width="2"/>`;
+    s += `<g stroke="#0d1424" stroke-width="2" paint-order="stroke">${shape(j, x, y, 4.5, COLS[j])}</g>`;
+  }));
+  s += `<line id="cur" x1="0" x2="0" y1="${mt}" y2="${H - mb}" stroke="#7cc4ff" stroke-width="1" opacity=".7"/>`;
+  svg.innerHTML = s; drawCursor();
+}
+function drawCursor() { const c = svg.querySelector('#cur'); if (c && CH) { const x = CH.X(t / 3600); c.setAttribute('x1', x); c.setAttribute('x2', x); } }
+const roC = new ResizeObserver(() => drawChart()); roC.observe(svg);
+svg.addEventListener('mousemove', e => {
+  const b = svg.getBoundingClientRect(), mx = e.clientX - b.left, my = e.clientY - b.top;
+  let best = null, bd = 400; for (const q of chartPts) { const d = (q.x - mx) ** 2 + (q.y - my) ** 2; if (d < bd) { bd = d; best = q; } }
+  if (!best) { tip.style.display = 'none'; return; }
+  tip.innerHTML = `<b>${esc(NAMES[best.j])}</b><br>T+ ${fmtDur(best.p.t)} · ${best.p.rev.toFixed(2)} vueltas<br>${best.p.d.toFixed(1)} km · pasada ${best.p.asc ? 'ascendente' : 'descendente'}`;
+  tip.style.display = 'block'; tip.style.left = Math.min(best.x + 12, b.width - tip.offsetWidth - 4) + 'px'; tip.style.top = Math.max(4, best.y - 60) + 'px';
+});
+svg.addEventListener('mouseleave', () => tip.style.display = 'none');
+svg.addEventListener('click', e => { if (!sim || !CH) return; const b = svg.getBoundingClientRect(); const h = (e.clientX - b.left - CH.ml) / (CH.W - CH.ml - CH.mr) * CH.xMax; if (h >= 0) t = Math.min(tMax, h * 3600); });
+
+/* ---------- correr ---------- */
+let runId = 0;
+$('f').addEventListener('submit', e => {
+  e.preventDefault(); $('err').textContent = ''; $('note').textContent = '';
+  const cfg = readCfg(), id = ++runId;
+  if (!(cfg.hp >= 150)) { $('err').textContent = 'La altura de perigeo debe ser ≥ 150 km.'; return; }
+  // Si pyERFA todavía se está descargando, no se bloquea: se corre ya con el modelo simplificado
+  // y se recalcula solo con IAU 2006/2000A cuando Python termina de cargar.
+  const waitPy = cfg.eor === 'iau' && !PY;
+  if (waitPy) {
+    cfg.eor = 'simple';
+    $('note').textContent = 'Resultado provisorio con el modelo simplificado (GMST, sin precesión-nutación). pyERFA se está descargando (~25 MB la primera vez, después queda en caché); cuando termine se recalcula solo con IAU 2006/2000A. Las diferencias son de decenas de metros.';
+    loadPy().then(() => { if (id === runId && $('eorMode').value === 'iau') $('f').requestSubmit(); }).catch(() => { if (id === runId) $('note').textContent = 'pyERFA no se pudo cargar en este navegador: los resultados usan el modelo simplificado.'; });
+  }
+  $('run').disabled = true; $('run').textContent = 'Calculando…';
+  setTimeout(async () => {
+    try {
+      let P = null;
+      try { P = await makeProvider(cfg); }
+      catch (e) { cfg.eor = 'simple'; $('note').textContent = 'pyERFA no disponible: se calculó con el modelo simplificado.'; }
+      await new Promise(r => setTimeout(r, 20));
+      const r = E.simulate(cfg, P); r.cfg = cfg; sim = r;
+      buildScene(); renderResults(); applyVis();
+    } catch (er) { $('err').textContent = er.message; }
+    $('run').disabled = false; $('run').textContent = 'Simular los tres modelos';
+  }, 30);
+});
+eopLoaded.then(() => $('f').requestSubmit());
+}
+</script>
+</body>
+</html>
