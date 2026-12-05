@@ -211,6 +211,8 @@ summary{cursor:pointer;font-family:"Barlow Condensed","Arial Narrow",sans-serif;
         <button type="button" id="bPlay" aria-label="Reproducir o pausar">❚❚</button>
         <button type="button" id="bReset" aria-label="Volver a t₀">⟲</button>
         <input type="range" id="slider" min="0" max="1000" value="0" aria-label="Tiempo de simulación">
+        <label style="flex-direction:row;align-items:center;gap:6px;color:var(--mute)" title="Saltar a un instante exacto: hh:mm, hh:mm:ss o horas decimales (22.39)">Ir a T+
+          <input id="goto" type="text" inputmode="decimal" placeholder="21:36" autocomplete="off" style="width:96px;min-height:38px;padding:4px 8px"></label>
         <label style="flex-direction:row;align-items:center;gap:6px;color:var(--mute)">Velocidad
           <select id="speed"><option>60</option><option>300</option><option>1000</option><option selected>3000</option><option>10000</option><option>30000</option></select>×</label>
       </div>
@@ -553,7 +555,7 @@ function update() {
     if (lv) {
       const k = S.k, d = tr.d[k] + S.a * (tr.d[Math.min(k + 1, tr.n - 1)] - tr.d[k]), alt = Math.hypot(tr.x[k], tr.y[k], tr.z[k]) - E.C.RE;
       lv.textContent = S.landed ? 'Sobre el sitio · trayectoria finalizada' : S.end ? `Fin del horizonte · ${tr.rev[k].toFixed(2)} vueltas` :
-        `Ahora: ${tr.rev[k].toFixed(2)} vueltas · h ${alt.toFixed(0)} km · a ${d.toFixed(0)} km del sitio`;
+        `Ahora: ${(tr.rev[k] + S.a * (tr.rev[Math.min(k + 1, tr.n - 1)] - tr.rev[k])).toFixed(2)} vueltas · h ${alt.toFixed(0)} km · a ${d.toFixed(0)} km del sitio`;
     }
   });
   $('tPlus').textContent = fmtClock(t); $('tUtc').textContent = jdToUtc(jd);
@@ -589,6 +591,16 @@ requestAnimationFrame(loop);
 $('bPlay').addEventListener('click', () => { if (!sim) return; if (t >= tMax) t = 0; playing = !playing; $('bPlay').textContent = playing ? '❚❚' : '▶'; });
 $('bReset').addEventListener('click', () => { t = 0; sim && sim.tracks.forEach((tr, j) => { tr.landedShown = false; $('card' + j) && $('card' + j).classList.remove('landed'); }); });
 $('slider').addEventListener('input', () => { t = tMax * $('slider').value / 1000; });
+// saltar a un instante exacto (pausa la reproducción): "21:36", "21:35:57", "22.39" (horas) o "1d 2:00"
+$('goto').addEventListener('keydown', e => {
+  if (e.key !== 'Enter' || !sim) return; e.preventDefault();
+  const v = $('goto').value.trim().replace(',', '.'); let m, sec = NaN;
+  if ((m = v.match(/^(?:(\d+)\s*d\s*)?(\d+):(\d{1,2})(?::(\d{1,2}(?:\.\d+)?))?$/))) sec = (+(m[1] || 0)) * 86400 + m[2] * 3600 + m[3] * 60 + (+(m[4] || 0));
+  else if (/^\d+(\.\d+)?$/.test(v)) sec = +v * 3600;
+  if (!(sec >= 0)) return toast('Formato: hh:mm, hh:mm:ss u horas decimales (22.39)');
+  if (sec > tMax) toast('Ese instante supera el horizonte simulado (' + fmtClock(tMax) + ')');
+  t = Math.min(tMax, sec); playing = false; $('bPlay').textContent = '▶';
+});
 function seg(id, fn) { $(id).addEventListener('click', e => { const b = e.target.closest('button'); if (!b) return; $(id).querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', x === b)); fn(b); }); }
 seg('focus', b => { focus = b.dataset.f; if (focus === 'earth') { camera.up.set(0, 1, 0); camera.position.set(0.8, 1.6, 4.2); controls.target.set(0, 0, 0); } });
 seg('frame', b => { frame = b.dataset.v; applyVis(); });
